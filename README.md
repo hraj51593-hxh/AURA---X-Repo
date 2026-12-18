@@ -1,91 +1,381 @@
 # AURA-X — Personal Goal OS with Auri
 
-AURA-X is a full-stack, responsive personal-goal and learning workspace. It turns a user's goal, schedule, skill level, constraints, and preferences into a roadmap with milestones, daily tasks, learning resources, learning checks, and saved progress. Auri is the in-app, goal-scoped AI agent and animated mascot.
+## 🌐 Live Website
 
-This is a **new managed AURA-X website/web app**. The legacy site at `https://auraxnew-kgtk8piu.manus.space` remains unchanged. Deliverables are the live website, a GitHub-ready source archive (`.tar.gz`, not ZIP), and a PDF guide for GitHub and VS Code. The published URL is reported only after the hosting platform confirms the release.
+**[Launch AURA-X](https://auraxai-hdxzpnek.manus.space)**
 
-## Product capabilities
+- [GitHub Repository](https://github.com/hraj51593-hxh/AURA---X-Repo)
+- [Development Roadmap & To-Do List](TODO.md)
 
-- Email/password account flows, private goals, ownership-checked data, and account preferences.
-- A spacious, five-step full-page goal builder (not a blurred modal) with editable fields, Today/Tomorrow/date-picker start options, durations through 730 days, review and explicit save.
-- Goal planning, AI-generated roadmaps, milestones, daily tasks, priorities, completion criteria, progress reflections, attendance, and activity history.
-- A complete date-and-weekday attendance list covering each goal day. Users choose a past/current date with a calendar picker or the list and mark Present, Missed, or Clear; unmarked dates stay neutral, and future attendance cannot be recorded.
-- A goal-scoped AI coach and Auri agent. Auri can answer in the user's language and perform only supported AURA-X actions on the selected user's goal: find/save resources, create a learning check, make explicitly requested goal edits, record user-reported task progress, or prepare a schedule change for review. It never silently applies schedule changes or claims an action succeeded before the server confirms it.
-- Goal- and optional-topic-matched resource search through YouTube Search/playlist candidates (Manus API Hub), Open Library, Crossref, Wikipedia, Internet Archive, Library of Congress, OpenAlex, Europe PMC for relevant biomedical goals, arXiv for relevant STEM goals, GitHub and Stack Exchange for technical goals, Hugging Face for relevant AI/data goals, and optional Brave Search when configured. Results are HTTPS-checked, relevance-filtered, deduplicated, provider-labelled, saved to the selected goal, and never fabricated; playlist candidates are not represented as verified or accredited courses.
-- Learning checks and saved attempts with explanations; quiz scores are not represented as proof of real-world mastery.
-- Auri's 23 movement states and 27 facial-expression presets, with automatic app-event reactions, subtle face/gesture animation, reduced-motion support, and SVG/PNG/JSON export. Auri stays put unless the user deliberately drags the Move handle or uses keyboard controls; she never chases the mouse or scroll, preserves page scrolling, remembers her position, and keeps the full chat panel within the viewport.
-- User-initiated Hindi/English/Hinglish voice conversation with an editable transcript, automatic reply-language matching, actual spoken Auri replies, and Start/Pause/Resume/Interrupt/Stop/Switch-to-text controls. When native browser dictation is unavailable, Auri can capture a short microphone clip only after a user tap, stop on Finish (30-second limit), and send it to the protected transcription service; raw audio is not persisted. Locale-matched device speech is the default. Optional server-side ElevenLabs TTS requires a valid protected key; no voice clone is included.
-- Responsive desktop, tablet, and mobile layouts.
+---
 
-## Technology and project layout
+## 📖 Project Overview
 
-- **Frontend:** React 19, TypeScript, Vite, Wouter, TanStack React Query, tRPC, Radix UI, Tailwind CSS, Lucide, and Recharts.
-- **Backend:** Node.js 22, Express, tRPC, Zod, and SuperJSON.
-- **Data:** MySQL/MariaDB-compatible database with Drizzle ORM and versioned SQL migrations.
-- **Authentication:** server-side password hashing, database-backed sessions, HTTP-only cookies, ownership checks, rate limits, and same-origin POST protection.
-- **AI:** server-side Manus LLM service. AI roadmap, coach, assessment, and agent calls use the project's AI credits; a permanent free allowance is not guaranteed.
+AURA-X is a full-stack, AI-powered personal goal management and learning platform designed to help users transform their ideas and ambitions into actionable plans.
+
+It generates personalized roadmaps, milestones, daily tasks, and learning resources based on the user's goals, skill level, schedule, and preferences.
+
+Auri, the integrated AI agent and animated mascot, assists users throughout their journey.
+
+## 🎯 Problem Statement
+
+Many people have ideas and goals but struggle to turn them into reality due to a lack of proper guidance, structured resources, and consistency.
+
+## 💡 Our Solution
+
+AURA-X bridges the gap between ambition and execution through personalized AI-generated roadmaps, relevant resources, intelligent assistance, and continuous progress tracking.
+
+**AURA-X — The shortcut to getting started.**
+
+---
+
+## ✨ Key Features
+
+The following features describe the project's intended scope. Refer to TODO.md for pending implementation and verification tasks.
+
+### 1. User Authentication
+- Email and password authentication.
+- Secure user sessions.
+- Private goals and personalized preferences.
+- Ownership-based data protection.
+
+### 2. Intelligent Goal Creation
+- Five-step goal creation process.
+- Personalized goal configuration.
+- Flexible starting dates and durations.
+- Support for goals lasting up to 730 days.
+- Goal review before final submission.
+
+### 3. AI-Powered Roadmaps
+- Personalized learning roadmaps.
+- Structured milestones.
+- Daily tasks and priorities.
+- Completion criteria.
+- Progress reflections.
+
+### 4. Progress Tracking
+- Daily goal tracking.
+- Attendance management.
+- Present, Missed, and Clear attendance options.
+- Calendar-based activity tracking.
+- Progress and activity history.
+
+### 5. Intelligent Resource Discovery
+- Goal-specific learning resources.
+- YouTube videos and playlist recommendations.
+- Books, articles, research papers, and datasets.
+- GitHub repositories and technical resources.
+- Resource bookmarking.
+- Relevance filtering and duplicate removal.
+
+### 6. Learning and Assessment
+- AI-generated learning checks.
+- Personalized quizzes.
+- Saved assessment attempts.
+- Answer explanations and feedback.
+
+### 7. Auri — Personal AI Agent
+- Goal-specific AI assistance.
+- Context-aware conversations.
+- Resource discovery and saving.
+- Learning assessment generation.
+- User-authorized goal modifications.
+- Task progress management.
+- Schedule modification suggestions.
+
+### 8. Interactive AI Mascot
+- 23 movement states.
+- 27 facial expression presets.
+- Automatic application-event reactions.
+- Draggable mascot with saved position.
+- Keyboard accessibility.
+- Reduced-motion support.
+- SVG, PNG, and JSON export.
+
+### 9. Multilingual Voice Assistance
+- English, Hindi, and Hinglish support.
+- Voice-to-text communication.
+- Text-to-speech responses.
+- Automatic reply-language matching.
+- Editable voice transcripts.
+- Start, Pause, Resume, Interrupt, and Stop controls.
+- Optional ElevenLabs integration.
+
+### 10. Responsive User Interface
+- Desktop, tablet, and mobile compatibility.
+- Modern and interactive interface.
+- Accessible navigation.
+- Responsive workspace and chat panel.
+
+---
+
+## 🛠️ Technology Stack
+
+| Category | Technologies |
+|----------|-------------|
+| Frontend | React 19, TypeScript, Vite |
+| Styling | Tailwind CSS, Radix UI, Lucide |
+| Backend | Node.js, Express.js |
+| API | tRPC |
+| Database | MySQL / MariaDB |
+| ORM | Drizzle ORM |
+| State & Data Management | TanStack React Query |
+| Routing | Wouter |
+| Data Validation | Zod |
+| Serialization | SuperJSON |
+| Data Visualization | Recharts |
+| Artificial Intelligence | Manus LLM Service |
+| Voice Assistance | Browser Speech APIs, Optional ElevenLabs |
+| Package Manager | pnpm |
+| Containerization | Docker |
+| Version Control | Git & GitHub |
+| CI/CD | GitHub Actions |
+
+---
+
+## 📂 Project Structure
 
 ```text
-client/                   React app, pages, components, styles
-server/                   Express/tRPC API, authentication, AI and provider services
-shared/                   Shared validation schemas and types
-drizzle/                  Database schema, relations, and SQL migrations
-docs/                     Architecture, deployment, provider, and stack notes
-.github/workflows/        GitHub CI workflow
-Dockerfile                Production container
-client/public/manus-routes.json
+AURA-X/
+│
+├── client/                 # Frontend application
+│   └── public/             # Public assets and route manifest
+│
+├── server/                 # Backend, APIs and AI services
+├── shared/                 # Shared schemas and types
+├── drizzle/                # Database schemas and migrations
+├── docs/                   # Project documentation
+├── .github/workflows/      # GitHub CI workflows
+│
+├── .env.example            # Environment configuration template
+├── Dockerfile              # Production container configuration
+├── package.json            # Dependencies and project scripts
+├── pnpm-lock.yaml          # Dependency lock file
+├── README.md               # Project documentation
+└── TODO.md                 # Development roadmap
 ```
 
-## Run locally
+---
 
-Requirements: Node.js 22+, pnpm 10.18.0, and a MySQL/MariaDB-compatible database.
+## ⚙️ Installation and Local Setup
+
+### Prerequisites
+
+Make sure the following software is installed:
+
+- Node.js 22 or above
+- pnpm 10.18.0
+- MySQL or MariaDB
+- Git
+- Visual Studio Code (recommended)
+
+### Step 1: Clone the Repository
+
+```bash
+git clone https://github.com/hraj51593-hxh/AURA---X-Repo.git
+```
+
+### Step 2: Open the Project Directory
+
+```bash
+cd AURA---X-Repo
+```
+
+### Step 3: Configure pnpm
 
 ```bash
 corepack enable
 corepack prepare pnpm@10.18.0 --activate
+```
+
+### Step 4: Install Dependencies
+
+```bash
 pnpm install --frozen-lockfile
+```
+
+### Step 5: Configure Environment Variables
+
+For Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+For Linux or macOS:
+
+```bash
 cp .env.example .env
 ```
 
-Set a development `DATABASE_URL` and the server-only AI configuration in `.env`. Never commit `.env` or place secrets in `VITE_*` variables.
+Open the `.env` file and configure the database connection and required server-side API credentials.
+
+### Step 6: Apply Database Migrations
 
 ```bash
 pnpm db:migrate
+```
+
+### Step 7: Check and Test the Application
+
+```bash
 pnpm check
 pnpm test
-pnpm build
+```
+
+### Step 8: Start the Development Server
+
+```bash
 pnpm dev
 ```
 
-The development server uses `PORT` (default `3000`); `/api/health` is the health endpoint. The database in this new project started without legacy AURA-X users, goals, or progress; the old site's records were not migrated.
+Alternatively, on Windows PowerShell:
 
-## Server-only environment variables
+```powershell
+$env:NODE_ENV="development"; pnpm exec tsx watch server/_core/index.ts
+```
 
-See `.env.example` for placeholders. Depending on the environment, configure:
+### Step 9: Open the Application
 
-- `DATABASE_URL` — the database connection string.
-- `MANUS_PROJECT_ID`, `MANUS_API_URL`, and `MANUS_API_KEY` — the server-side Manus AI configuration for a separately configured deployment. Never expose these to the browser.
-- `BRAVE_SEARCH_API_KEY` — optional additional search provider.
-- `ELEVENLABS_API_KEY` — optional server-only TTS key. When absent, Auri uses device speech if available. ElevenLabs usage depends on the account's plan and limits.
+Open the following URL in your browser:
 
-## Voice and OpenJarvis notes
+http://localhost:3000
 
-Microphone capture starts only after the user taps a voice control and grants browser permission. Native browser recognition is used where available; otherwise a user-finished, at-most-30-second clip is sent to the protected transcription endpoint and discarded rather than saved. Transcripts remain editable before text submission. Auri replies in Auto, English, Hindi or Hinglish and speaks using a supported device voice. Typed chat remains the fallback. Optional hosted ElevenLabs TTS is disabled until a valid server-only key is configured; it is not a voice clone.
+The default port is 3000 unless otherwise configured.
 
-The separate `open-jarvis/OpenJarvis` GitHub repository is a local-first Python framework, not a hosted API endpoint. No secured OpenJarvis server URL was provided, so AURA-X does **not** run or claim to connect to an OpenJarvis deployment. Auri remains the native AURA-X agent. A live bridge would require a reachable, secured OpenJarvis API endpoint; see [provider notes](docs/PROVIDER-NOTES.md).
+---
 
-## Deployment and limits
+## 🔐 Environment Variables
 
-The production Dockerfile builds the Vite client and Express server, honors `PORT`, and exposes `/api/health`. Configure the protected runtime variables and run migrations against the intended deployment database. GitHub is a source-code repository; it does not provide the database, AI runtime, private credentials, or hosting by itself.
+| Variable | Description |
+|----------|-------------|
+| DATABASE_URL | MySQL or MariaDB connection string |
+| MANUS_PROJECT_ID | Manus project identifier |
+| MANUS_API_URL | Manus AI service endpoint |
+| MANUS_API_KEY | Server-side Manus API key |
+| BRAVE_SEARCH_API_KEY | Optional resource search provider |
+| ELEVENLABS_API_KEY | Optional text-to-speech integration |
+| PORT | Application server port |
 
-The Manus-hosted website has a stable public URL after successful publication. Hosting may be on-demand and can sleep while idle; a permanent URL does not mean an always-on process. AI availability depends on the project's remaining credits, and external voice usage follows the ElevenLabs account plan.
+Refer to `.env.example` for the configuration template.
 
-## Checks recorded for this source
+Never commit your `.env` file or expose private API credentials to the frontend.
 
-- `pnpm check` — passed.
-- `pnpm test` — 28 tests passed.
-- `pnpm build` — passed; Vite reports a bundle-size advisory and the existing platform config-script bundling notice.
-- `pnpm db:migrate` — applied migrations to this project's new database; `startDate`, `course`/`dataset` resource types and nullable `bookmarkedAt` column were verified in the live schema.
-- `/api/health` and `/manus-routes.json` — HTTP 200; route manifest contains the actual goal-create/workspace and public routes.
+---
 
-See [the GitHub and VS Code guide](docs/GITHUB-VSCODE-GUIDE.md), [architecture](docs/ARCHITECTURE.md), [deployment](docs/DEPLOYMENT.md), [tech stack](docs/TECH-STACK.md), and [provider notes](docs/PROVIDER-NOTES.md) for details.
+## 📚 Resource Discovery Providers
+
+AURA-X supports goal-relevant resource discovery through the following providers, depending on configuration and goal category:
+
+- YouTube
+- Open Library
+- Crossref
+- Wikipedia
+- Internet Archive
+- Library of Congress
+- OpenAlex
+- Europe PMC
+- arXiv
+- GitHub
+- Stack Exchange
+- Hugging Face
+- Brave Search (optional)
+
+Resources are intended to be relevance-filtered, deduplicated, provider-labelled, and associated with the selected goal.
+
+---
+
+## 🔒 Security and Privacy
+
+- Server-side password hashing.
+- Database-backed authentication sessions.
+- HTTP-only cookies.
+- User-specific data ownership checks.
+- API rate limiting.
+- Same-origin POST protection.
+- Protected server-side API credentials.
+- User-authorized microphone access.
+- No persistent storage of raw voice recordings.
+- Explicit confirmation for AI-assisted schedule changes.
+
+---
+
+## 🗣️ Voice Assistant
+
+Auri supports voice-based interaction in English, Hindi, and Hinglish.
+
+Native browser speech recognition is used when available. Otherwise, users can record a short audio clip of up to 30 seconds for protected server-side transcription.
+
+Device-based speech synthesis is the default voice output. ElevenLabs can optionally be configured for hosted text-to-speech services.
+
+Typed conversations remain available as a fallback.
+
+Auri is the native AURA-X AI agent. OpenJarvis integration is not currently connected to a secured external deployment.
+
+---
+
+## 🧪 Testing and Verification
+
+The following results were recorded in the original project documentation:
+
+| Test | Recorded Status |
+|------|-----------------|
+| TypeScript Validation | Passed |
+| Unit Tests | 28 Tests Passed |
+| Production Build | Passed |
+| Database Migration | Successful |
+| API Health Endpoint | HTTP 200 |
+| Route Manifest | HTTP 200 |
+
+Run the following commands to verify the current version:
+
+```bash
+pnpm check
+pnpm test
+pnpm build
+```
+
+Health endpoint:
+
+```text
+/api/health
+```
+
+The recorded results are not a guarantee that every planned feature is complete.
+
+---
+
+## 🚀 Deployment
+
+Build the production application:
+
+```bash
+pnpm build
+```
+
+The project includes a Dockerfile for containerized deployment.
+
+Production deployment requires:
+
+- A configured database.
+- Applied database migrations.
+- Protected environment variables.
+- A supported Node.js runtime.
+- Valid AI service credentials.
+
+### Hosted Application
+
+**https://auraxai-hdxzpnek.manus.space**
+
+Hosting availability, AI functionality, and external services depend on the deployment configuration, available credits, and provider limits.
+
+---
+
+## 📋 Development Roadmap
+
+Development is organized into the following phases:
+
+- Phase 01 — Project Foundation
+- Phase 02 — Authentication and Data Ownership
+- Phase 03 — Responsive UI and Accessibility
+- Phase 04 — Goal Creation and Onboarding
