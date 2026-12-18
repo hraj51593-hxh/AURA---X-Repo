@@ -288,42 +288,47 @@ async function searchCrossref(query: string): Promise<ProviderResult> {
   return { provider: "Crossref", results: deduplicate(results, 5) };
 }
 
-const RELEVANCE_STOP_WORDS = new Set(["a", "an", "and", "any", "are", "about", "at", "by", "for", "from", "how", "in", "into", "is", "it", "learn", "learning", "me", "of", "on", "or", "please", "practice", "resource", "resources", "search", "the", "to", "tutorial", "tutorials", "video", "videos", "with", "course", "courses", "article", "articles", "book", "books", "paper", "papers", "free", "find", "goal", "my", "me", "their", "this", "that", "beginner", "advanced", "guide", "guides", "material", "materials", "create", "make", "build", "using", "use", "for", "के", "की", "का", "को", "से", "में", "पर", "और", "या", "लिए", "मेरे", "मेरा", "मेरी", "है", "हैं", "एक", "कोई", "किसी", "सभी", "कुछ", "संसाधन", "खोज", "ढूंढो", "खोजो"]);
+const RELEVANCE_STOP_WORDS = new Set(["a", "an", "and", "any", "are", "about", "at", "by", "for", "from", "how", "in", "into", "is", "it", "learn", "learning", "me", "of", "on", "or", "please", "practice", "resource", "resources", "search", "the", "to", "tutorial", "tutorials", "video", "videos", "with", "course", "courses", "article", "articles", "book", "books", "paper", "papers", "free", "find", "goal", "my", "their", "this", "that", "beginner", "advanced", "guide", "guides", "material", "materials", "create", "make", "build", "using", "use", "के", "की", "का", "को", "से", "में", "पर", "और", "या", "लिए", "मेरे", "मेरा", "मेरी", "है", "हैं", "एक", "कोई", "किसी", "सभी", "कुछ", "संसाधन", "खोज", "ढूंढो", "खोजो", "you", "your", "yours", "want", "own", "first", "run", "start", "started", "get", "getting", "best", "top", "basic", "basics", "simple", "easy", "introduction", "intro"]);
 const relevanceTokens = (value: string) => [...new Set((value.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter(token => !RELEVANCE_STOP_WORDS.has(token) && !/^\d+$/.test(token)))];
 
 function rankGoalResources(resources: LiveWebResource[], context: ResourceSearchContext) {
+  const taskScoped = Boolean(context.taskTitle || context.taskDescription || context.requiredSkill || context.completionCriteria);
   const weightedFields: [string, number][] = [
-    [context.userQuery ?? "", 6],
-    [[context.taskTitle, context.requiredSkill].filter(Boolean).join(" "), 5],
-    [context.goalTitle ?? "", 4],
-    [[context.taskDescription, context.completionCriteria].filter(Boolean).join(" "), 2],
-    [[context.goalDescription, context.successCriteria, context.goalCategory].filter(Boolean).join(" "), 1.5],
-    [[context.skillLevel, context.learningStyle, context.budgetPreference, context.constraints].filter(Boolean).join(" "), 0.7],
+    [context.userQuery ?? "", 5],
+    [[context.taskTitle, context.requiredSkill].filter(Boolean).join(" "), 6],
+    [[context.taskDescription, context.completionCriteria].filter(Boolean).join(" "), 3],
+    ...(!taskScoped ? [[context.goalTitle ?? "", 4], [[context.goalDescription, context.successCriteria, context.goalCategory].filter(Boolean).join(" "), 1.5], [[context.skillLevel, context.learningStyle, context.budgetPreference, context.constraints].filter(Boolean).join(" "), 0.7]] as [string, number][] : []),
   ];
   const weights = new Map<string, number>();
   for (const [text, weight] of weightedFields) for (const token of relevanceTokens(text)) weights.set(token, Math.max(weights.get(token) ?? 0, weight));
   const totalWeight = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
   const goalTopics = new Set([...relevanceTokens(context.goalTitle ?? ""), ...relevanceTokens(context.goalCategory ?? ""), ...relevanceTokens(context.goalDescription ?? ""), ...relevanceTokens(context.successCriteria ?? ""), ...relevanceTokens(context.taskTitle ?? ""), ...relevanceTokens(context.requiredSkill ?? "")]);
+  const taskTopics = new Set([...relevanceTokens(context.taskTitle ?? ""), ...relevanceTokens(context.requiredSkill ?? ""), ...relevanceTokens(context.taskDescription ?? ""), ...relevanceTokens(context.completionCriteria ?? "")]);
   const userQueryTopics = new Set(relevanceTokens(context.userQuery ?? ""));
   return resources.flatMap(resource => {
     const title = new Set(relevanceTokens(resource.title));
     const description = new Set(relevanceTokens(resource.description));
     const matched = [...weights].filter(([token]) => title.has(token) || description.has(token));
     const coreMatches = matched.filter(([token]) => goalTopics.has(token));
+    const taskMatches = matched.filter(([token]) => taskTopics.has(token));
     const queryMatches = matched.filter(([token]) => userQueryTopics.has(token));
-    if (goalTopics.size > 0 && !coreMatches.length) return [];
+    if (!taskScoped && goalTopics.size > 0 && !coreMatches.length) return [];
+    if (taskTopics.size > 0 && (taskScoped ? taskMatches.length < Math.min(2, taskTopics.size) : !taskMatches.length)) return [];
     if (userQueryTopics.size > 0 && !queryMatches.length) return [];
     if (!matched.length) return [];
     const matchedWeight = matched.reduce((sum, [token, weight]) => sum + weight * (title.has(token) ? 1 : 0.55), 0);
     const score = totalWeight ? matchedWeight / totalWeight : 0;
-    if (score < 0.035) return [];
+    if (score < (taskScoped ? 0.24 : taskTopics.size > 0 ? 0.12 : 0.035)) return [];
     const matchedTopics = coreMatches.slice(0, 5).map(([token]) => token);
     return [{ ...resource, score, description: `${resource.description} · Topic match: ${matchedTopics.join(", ")}`.slice(0, 1_800) }];
   }).sort((left, right) => right.score - left.score);
 }
 
 export async function searchLearningResources(query: string, context: ResourceSearchContext = {}) {
-  const normalizedQuery = cleanText([query, context.goalTitle, context.goalCategory, context.skillLevel, context.taskTitle, context.requiredSkill].filter(Boolean).join(" "), 600);
+  const normalizedQuery = cleanText((context.taskTitle || context.taskDescription
+    ? [query, context.taskTitle, context.requiredSkill, context.taskDescription, context.completionCriteria]
+    : [query, context.goalTitle, context.goalCategory, context.skillLevel]
+  ).filter(Boolean).join(" "), 600);
   if (normalizedQuery.length < 3) throw new Error("Enter a more specific search topic.");
 
   const searches: { provider: string; run: () => Promise<ProviderResult> }[] = [

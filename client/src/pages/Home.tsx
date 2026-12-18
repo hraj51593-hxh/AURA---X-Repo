@@ -7,6 +7,8 @@ import { announceMascot } from "@/components/AuraMascot";
 import FirstGoalIntake, { type FirstGoalAnswers } from "@/components/FirstGoalIntake";
 import GoalCreationPage, { type GoalCreationValues } from "@/components/GoalCreationPage";
 import { dateOnlyFromTimestamp, goalAttendanceDates } from "@shared/goal-dates";
+import { summarizeTodayDashboardTime } from "@shared/dashboard-metrics";
+import { UNAUTHED_ERR_MSG } from "@shared/const";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 type GoalRecord = Outputs["goals"]["list"][number];
@@ -58,8 +60,13 @@ const queryError = (error: unknown) =>
   error instanceof Error
     ? error.message.replace(/^\[.*?\]\s*/, "")
     : "Something went wrong. Please try again.";
+const isLoginRequiredError = (error: unknown) =>
+  error instanceof Error && error.message.includes(UNAUTHED_ERR_MSG);
+const retryUnlessLoginRequired = (failureCount: number, error: unknown) =>
+  !isLoginRequiredError(error) && failureCount < 1;
 
 type ResourceFilter = "all" | "video" | "course" | "book" | "article" | "paper" | "dataset" | "project" | "practice" | "tutorial";
+type TaskResourceCandidate = { title: string; type: string; url: string; description: string; provider: string };
 function resourceCategory(resource: { type: string; url: string | null }): Exclude<ResourceFilter, "all"> {
   const url = resource.url?.toLowerCase() ?? "";
   if (resource.type === "book" || url.includes("openlibrary.org/works/")) return "book";
@@ -140,6 +147,9 @@ export default function Home() {
   const [errorNotice, setErrorNotice] = useState("");
   const [resourceSearchNotice, setResourceSearchNotice] = useState("");
   const [resourceSearchQuery, setResourceSearchQuery] = useState("");
+  const [taskResourceCandidates, setTaskResourceCandidates] = useState<Record<number, TaskResourceCandidate[]>>({});
+  const [taskResourceMessages, setTaskResourceMessages] = useState<Record<number, string>>({});
+  const [taskResourceErrors, setTaskResourceErrors] = useState<Record<number, string>>({});
   const [activeFilter, setActiveFilter] = useState("all");
   const [draftTitle, setDraftTitle] = useState("");
   const [profileName, setProfileName] = useState("");
@@ -158,35 +168,41 @@ export default function Home() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery(undefined, { retry: 1 });
   const user = me.data as UserRecord | null | undefined;
+  const authenticatedSessionReady = Boolean(user) && !me.isFetching && !me.isError;
   useEffect(() => {
     if (user !== undefined) window.dispatchEvent(new CustomEvent("aurax:auth-state", { detail: { authenticated: Boolean(user) } }));
   }, [user]);
   const goalsQuery = trpc.goals.list.useQuery(undefined, {
-    enabled: !!user,
-    retry: 1,
+    enabled: authenticatedSessionReady,
+    retry: retryUnlessLoginRequired,
   });
-  const analytics = trpc.analytics.useQuery(undefined, {
-    enabled: !!user,
-    retry: 1,
+  const analyticsTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const analytics = trpc.analytics.useQuery({ timeZone: analyticsTimeZone }, {
+    enabled: authenticatedSessionReady,
+    retry: retryUnlessLoginRequired,
   });
   const goals = goalsQuery.data ?? [];
   const selectedId = isGoalRoute && !isGoalCreateRoute ? Number(goalParams?.goalId) : null;
   const selectedGoal = goals.find(goal => goal.id === selectedId) ?? null;
   const resourceStatus = trpc.learning.resources.status.useQuery(undefined, {
-    enabled: !!user && !!selectedGoal && workspaceTab === "resources",
+    enabled: authenticatedSessionReady && !!selectedGoal && workspaceTab === "resources",
   });
   const assessmentsQuery = trpc.learning.assessments.list.useQuery(
     { goalId: selectedGoal?.id ?? 0 },
-    { enabled: !!user && !!selectedGoal && workspaceTab === "assessment" }
+    { enabled: authenticatedSessionReady && !!selectedGoal && (workspaceTab === "assessment" || workspaceTab === "daily") }
   );
   const coachQuery = trpc.learning.coach.history.useQuery(
     { goalId: selectedGoal?.id ?? 0 },
-    { enabled: !!user && !!selectedGoal && workspaceTab === "coach" }
+    { enabled: authenticatedSessionReady && !!selectedGoal && workspaceTab === "coach" }
   );
   const attendanceQuery = trpc.attendance.list.useQuery(
     { goalId: selectedGoal?.id ?? 0 },
-    { enabled: !!user && !!selectedGoal && workspaceTab === "overview" }
+    { enabled: authenticatedSessionReady && !!selectedGoal && workspaceTab === "overview" }
   );
+  const rootAuthRequired = isLoginRequiredError(goalsQuery.error) || isLoginRequiredError(analytics.error);
+  useEffect(() => {
+    if (rootAuthRequired) void me.refetch();
+  }, [rootAuthRequired, me.refetch]);
   const [toastTimer, setToastTimer] = useState<ReturnType<
     typeof setTimeout
   > | null>(null);
@@ -226,6 +242,7 @@ export default function Home() {
   const markReviewed = trpc.resources.markReviewed.useMutation();
   const markBookmarked = trpc.resources.markBookmarked.useMutation();
   const searchResources = trpc.learning.resources.search.useMutation();
+  const saveTaskResource = trpc.learning.resources.saveCandidate.useMutation();
   const createAssessment = trpc.learning.assessments.generate.useMutation();
   const submitAssessment = trpc.learning.assessments.submit.useMutation();
   const sendCoach = trpc.learning.coach.send.useMutation();
@@ -563,13 +580,26 @@ export default function Home() {
     }
   }
 
-  async function searchGoalResources() {
+  async function searchGoalResources(taskId?: number) {
     if (!selectedGoal) return;
     searchResources.reset();
-    setResourceSearchNotice("Searching live providers for resources matched to this goal…");
+    if (taskId !== undefined) {
+      setTaskResourceMessages(previous => ({ ...previous, [taskId]: "Searching live providers for this exact task…" }));
+      setTaskResourceErrors(previous => ({ ...previous, [taskId]: "" }));
+    }
+    setResourceSearchNotice(taskId === undefined ? "Searching live providers for resources matched to this goal…" : "Searching live providers for this exact task…");
     try {
-      const result = await searchResources.mutateAsync({ goalId: selectedGoal.id, query: resourceSearchQuery.trim() || undefined });
+      const result = await searchResources.mutateAsync({ goalId: selectedGoal.id, taskId, query: resourceSearchQuery.trim() || undefined });
       await invalidateWorkspace();
+      if (taskId !== undefined) {
+        setTaskResourceCandidates(previous => ({ ...previous, [taskId]: result.candidates }));
+        const summary = result.candidates.length
+          ? `Found ${result.candidates.length} task-topic candidates from ${result.provider}. Choose individually to save; matching is screened, not guaranteed.`
+          : `No candidates passed task-topic screening from ${result.provider}. Try a more specific topic.`;
+        setTaskResourceMessages(previous => ({ ...previous, [taskId]: `${summary}${result.partial ? ` Some providers unavailable: ${result.unavailableProviders.join(", ")}.` : ""}` }));
+        setResourceSearchNotice(`${summary}${result.partial ? ` Some providers unavailable: ${result.unavailableProviders.join(", ")}.` : ""}`);
+        return;
+      }
       const summary = result.saved
         ? `${result.saved} new resources saved from ${result.provider}.`
         : result.found
@@ -582,15 +612,29 @@ export default function Home() {
       flash(result.saved ? `${result.saved} new resources saved.` : "Search finished; no new resources were added.");
     } catch (error) {
       setResourceSearchNotice("");
+      if (taskId !== undefined) {
+        setTaskResourceMessages(previous => ({ ...previous, [taskId]: "" }));
+        setTaskResourceErrors(previous => ({ ...previous, [taskId]: queryError(error) }));
+      }
       flash(queryError(error), true);
     }
   }
 
-  async function runAssessment() {
+  async function saveSelectedTaskResource(taskId: number, candidate: TaskResourceCandidate) {
+    if (!selectedGoal) return;
+    try {
+      await saveTaskResource.mutateAsync({ goalId: selectedGoal.id, taskId, title: candidate.title, type: candidate.type as "documentation" | "tutorial" | "article" | "book" | "course" | "paper" | "video" | "dataset" | "project" | "practice" | "other", url: candidate.url, description: candidate.description });
+      setTaskResourceCandidates(previous => ({ ...previous, [taskId]: (previous[taskId] ?? []).filter(item => item.url !== candidate.url) }));
+      await invalidateWorkspace();
+      flash("Selected task resource saved. Please verify the source before relying on it.");
+    } catch (error) { flash(queryError(error), true); }
+  }
+
+  async function runAssessment(taskId?: number) {
     if (!selectedGoal) return;
     setQuizResult(null);
     try {
-      await createAssessment.mutateAsync({ goalId: selectedGoal.id });
+      await createAssessment.mutateAsync({ goalId: selectedGoal.id, taskId });
       await utils.learning.assessments.list.invalidate({
         goalId: selectedGoal.id,
       });
@@ -685,7 +729,7 @@ export default function Home() {
   }
 
   if (me.isLoading) return <LoadingScreen />;
-  if (me.isError && !user)
+  if (me.isError)
     return (
       <main className="page auth-page">
         <div className="aura-empty">
@@ -868,6 +912,11 @@ export default function Home() {
           resourceSearchNotice={resourceSearchNotice}
           resourceSearchError={searchResources.isError ? queryError(searchResources.error) : ""}
           onSearchResources={searchGoalResources}
+          taskResourceCandidates={taskResourceCandidates}
+          taskResourceMessages={taskResourceMessages}
+          taskResourceErrors={taskResourceErrors}
+          onSaveTaskResource={saveSelectedTaskResource}
+          savingTaskResource={saveTaskResource.isPending}
           onSendMessage={sendMessage}
           chatInput={chatInput}
           setChatInput={setChatInput}
@@ -1164,13 +1213,15 @@ function DashboardScreen({
 }) {
   const firstName = (user.name || "there").trim().split(/\s+/)[0];
   const active = goals.filter(goal => goal.status === "active");
-  const allTasks = goals.flatMap(goal => goal.tasks);
-  const pendingToday = allTasks.filter(
-    task => isToday(task.dueAt) && task.progress?.status !== "completed"
-  );
-  const todayFocus = pendingToday.reduce(
-    (sum, task) => sum + task.estimatedMinutes,
-    0
+  const todayTime = summarizeTodayDashboardTime(
+    goals.flatMap(goal =>
+      goal.tasks.map(task => ({
+        goalStatus: goal.status,
+        dueAt: task.dueAt,
+        estimatedMinutes: task.estimatedMinutes,
+        progress: task.progress,
+      }))
+    )
   );
   const progress = analytics?.weeklyProgress ?? [];
   const maxBar = Math.max(1, ...progress.map(day => day.completed));
@@ -1339,22 +1390,18 @@ function DashboardScreen({
               </article>
               <article className="stat-card highlight-stat">
                 <div className="stat-top">
-                  <span>Today's focus</span>
+                  <span>Time reported today</span>
                   <span className="stat-icon cream">◷</span>
                 </div>
                 <div className="stat-value">
-                  {Math.round(
-                    pendingToday.reduce(
-                      (sum, task) => sum + task.estimatedMinutes,
-                      0
-                    )
-                  )}
+                  {todayTime.reportedMinutes}
                   <small> min</small>
                 </div>
                 <div className="stat-foot">
-                  {todayFocus
-                    ? `${pendingToday.length} saved task${pendingToday.length === 1 ? "" : "s"} scheduled today`
-                    : "No tasks due today"}
+                  {todayTime.scheduledTaskCount
+                    ? `Plan: ${todayTime.plannedMinutes} min across ${todayTime.scheduledTaskCount} active task${todayTime.scheduledTaskCount === 1 ? "" : "s"}. `
+                    : "No active tasks due today. "}
+                  Self-reported on completed tasks; no automatic timer.
                 </div>
               </article>
             </div>
@@ -1650,6 +1697,29 @@ function GoalCard({ goal, onOpen }: { goal: GoalRecord; onOpen: () => void }) {
   );
 }
 
+function TaskAuriChat({ goalId, taskId, taskTitle }: { goalId: number; taskId: number; taskTitle: string }) {
+  const [message, setMessage] = useState("");
+  const [sendError, setSendError] = useState("");
+  const utils = trpc.useUtils();
+  const history = trpc.learning.coach.history.useQuery({ goalId, taskId });
+  const send = trpc.learning.coach.send.useMutation();
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text || send.isPending) return;
+    setMessage("");
+    setSendError("");
+    try {
+      await send.mutateAsync({ goalId, taskId, message: text });
+      await utils.learning.coach.history.invalidate({ goalId, taskId });
+    } catch (error) {
+      setMessage(text);
+      setSendError(queryError(error));
+    }
+  }
+  return <details className="task-learning-check"><summary>Ask Auri about this task</summary><p className="aura-muted">Auri uses only this task’s saved reflection, evidence and learning-check history. Quiz results are learning signals, not proof of mastery.</p><div className="aura-chat-thread">{history.isLoading ? <p className="aura-muted">Loading this task’s conversation…</p> : (history.data ?? []).map(item => <div className={`aura-message ${item.role}`} key={item.id}>{item.content}</div>)}{send.isPending && <div className="aura-message assistant">Reviewing this task’s saved progress…</div>}</div><form className="chat-compose aura-section" onSubmit={submit}><textarea value={message} onChange={event => setMessage(event.target.value)} maxLength={2000} rows={2} placeholder={`Ask Auri about “${taskTitle}”…`} aria-label={`Ask Auri about ${taskTitle}`} /><button className="btn btn-primary" type="submit" disabled={send.isPending || !message.trim()}>{send.isPending ? "Thinking…" : "Ask Auri"}</button></form>{sendError && <p className="aura-error" role="alert">{sendError}</p>}</details>;
+}
+
 function WorkspaceScreen(props: {
   goal: GoalRecord;
   tab: WorkspaceTab;
@@ -1682,7 +1752,7 @@ function WorkspaceScreen(props: {
   busy: boolean;
   assessments: Outputs["learning"]["assessments"]["list"][number][];
   assessmentsLoading: boolean;
-  onGenerateAssessment: () => void;
+  onGenerateAssessment: (taskId?: number) => void;
   assessmentBusy: boolean;
   quizAnswers: Record<number, number[]>;
   setQuizAnswers: (value: Record<number, number[]>) => void;
@@ -1705,7 +1775,12 @@ function WorkspaceScreen(props: {
   resourceSearchBusy: boolean;
   resourceSearchNotice: string;
   resourceSearchError: string;
-  onSearchResources: () => void;
+  onSearchResources: (taskId?: number) => void;
+  taskResourceCandidates: Record<number, TaskResourceCandidate[]>;
+  taskResourceMessages: Record<number, string>;
+  taskResourceErrors: Record<number, string>;
+  onSaveTaskResource: (taskId: number, candidate: TaskResourceCandidate) => void;
+  savingTaskResource: boolean;
   onSendMessage: (event: React.FormEvent<HTMLFormElement>) => void;
   chatInput: string;
   setChatInput: (value: string) => void;
@@ -2147,6 +2222,9 @@ function WorkspaceScreen(props: {
                                 WEEK {milestone.weekNumber}
                               </span>
                               <span className="aura-chip">
+                                {Math.max(0, Math.min(7, goal.durationDays - (milestone.weekNumber - 1) * 7))} plan days
+                              </span>
+                              <span className="aura-chip">
                                 {milestone.status}
                               </span>
                             </div>
@@ -2167,24 +2245,43 @@ function WorkspaceScreen(props: {
                               }{" "}
                               completed
                             </p>
+                            <div className="weekly-explanation">
+                              <p><b>This week, step by step</b></p>
+                              {milestoneTasks.length ? (
+                                <ol>
+                                  {milestoneTasks.map(task => (
+                                    <li key={task.id}>
+                                      <b>{task.title}</b> — {task.description} <span className="aura-muted">Done when: {task.completionCriteria}</span>
+                                    </li>
+                                  ))}
+                                </ol>
+                              ) : (
+                                <ol>
+                                  <li>{goal.roadmap?.weeklyObjectives[milestone.weekNumber - 1] || milestone.description}</li>
+                                  <li>Review the week’s completion criteria: {milestone.successCriteria}</li>
+                                </ol>
+                              )}
+                            </div>
                           </article>
                         );
                       })}
                     </div>
                     <div className="aura-card aura-section">
-                      <p className="eyebrow">WEEKLY OBJECTIVES</p>
-                      {goal.roadmap.weeklyObjectives.map((objective, index) => (
-                        <div
-                          className="activity-row"
-                          key={`${index}-${objective}`}
-                        >
-                          <span className="tiny-dot purple" />
-                          <span className="activity-row-info">
-                            <b>Week {index + 1}</b>
-                            <small>{objective}</small>
-                          </span>
-                        </div>
-                      ))}
+                      <p className="eyebrow">WEEK-BY-WEEK, STEP BY STEP</p>
+                      {Array.from({ length: Math.ceil(goal.durationDays / 7) }, (_, index) => {
+                        const weekNumber = index + 1;
+                        const weekTasks = tasks.filter(task => Math.floor(task.dayOffset / 7) + 1 === weekNumber);
+                        const weekMilestone = goal.roadmap?.milestones.find(item => item.weekNumber === weekNumber);
+                        const objective = goal.roadmap?.weeklyObjectives[index] || weekMilestone?.description || "Use this week to practice the next planned skill and review progress.";
+                        const daysInWeek = Math.min(7, goal.durationDays - index * 7);
+                        return (
+                          <article className="weekly-explanation" key={`week-${weekNumber}`}>
+                            <h3>Week {weekNumber} · {daysInWeek} day{daysInWeek === 1 ? "" : "s"}</h3>
+                            <p>{objective}</p>
+                            {weekTasks.length ? <ol>{weekTasks.map(task => <li key={task.id}><b>{task.title}:</b> {task.description} <span className="aura-muted">Complete when: {task.completionCriteria}</span></li>)}</ol> : <ol><li>Review the week objective and break it into short practice sessions that fit your daily time.</li><li>Check your progress against the related milestone and success criteria.</li></ol>}
+                          </article>
+                        );
+                      })}
                     </div>
                   </>
                 ) : (
@@ -2264,6 +2361,43 @@ function WorkspaceScreen(props: {
                               disabled={props.savingTask === task.id}
                               onSave={reflection => props.onSaveTaskReflection(task, reflection)}
                             />
+                            <details className="task-learning-support">
+                              <summary>Resources & learning check for this task</summary>
+                              <p className="aura-muted">Only resources explicitly saved for “{task.title}” are shown here. Provider results may be incomplete; check each source before relying on it.</p>
+                              <TaskAuriChat goalId={goal.id} taskId={task.id} taskTitle={task.title} />
+                              <button className="btn btn-secondary" type="button" onClick={() => props.onSearchResources(task.id)} disabled={!props.resourceSearchAvailable || props.resourceSearchBusy}>
+                                {props.resourceSearchBusy ? "Searching…" : "Find task-specific resources"}
+                              </button>
+                              {props.taskResourceMessages[task.id] && <p className="aura-muted" role="status">{props.taskResourceMessages[task.id]}</p>}
+                              {props.taskResourceErrors[task.id] && <p className="aura-error" role="alert">Search failed: {props.taskResourceErrors[task.id]}. Use Find task-specific resources to retry.</p>}
+                              {(props.taskResourceCandidates[task.id] ?? []).length > 0 && <>
+                                <div className="task-resource-table-wrap task-candidate-table-desktop"><table className="task-resource-table"><thead><tr><th>Candidate</th><th>Type / provider</th><th>Source</th><th>Save</th></tr></thead><tbody>{props.taskResourceCandidates[task.id].map(candidate => <tr key={candidate.url}><td>{candidate.title}<small>{candidate.description}</small></td><td>{candidate.type}<small>{candidate.provider}</small></td><td><a href={candidate.url} target="_blank" rel="noreferrer">Review source</a></td><td><button className="btn btn-secondary" type="button" disabled={props.savingTaskResource} onClick={() => props.onSaveTaskResource(task.id, candidate)}>Save for this task</button></td></tr>)}</tbody></table></div>
+                                <div className="task-candidate-list-mobile">{props.taskResourceCandidates[task.id].map(candidate => <article className="task-candidate-card" key={candidate.url}><h4>{candidate.title}</h4><p>{candidate.description}</p><div className="aura-row"><span className="aura-chip">{candidate.type}</span><span className="aura-chip">{candidate.provider}</span></div><div className="task-candidate-actions"><a className="btn btn-secondary" href={candidate.url} target="_blank" rel="noreferrer">Review source</a><button className="btn btn-primary" type="button" disabled={props.savingTaskResource} onClick={() => props.onSaveTaskResource(task.id, candidate)}>Save for this task</button></div></article>)}</div>
+                              </>}
+                              {resources.filter(resource => resource.taskId === task.id).length ? (
+                                <div className="task-resource-table-wrap">
+                                  <table className="task-resource-table">
+                                    <thead><tr><th>Resource</th><th>Type / source</th><th>Link</th></tr></thead>
+                                    <tbody>{resources.filter(resource => resource.taskId === task.id).map(resource => (
+                                      <tr key={resource.id}><td>{resource.title}<small>{resource.description}</small></td><td>{resourceCategory(resource)} · {resourceProvider(resource.url, resource.description)}</td><td>{resource.url ? <a href={resource.url} target="_blank" rel="noreferrer">Open source</a> : "No link provided"}</td></tr>
+                                    ))}</tbody>
+                                  </table>
+                                </div>
+                              ) : <p className="aura-muted">No task-specific resources saved yet. Search to find real provider results; AURA-X does not guarantee a perfect topic match.</p>}
+                              <div className="task-learning-check">
+                                <div className="aura-between"><b>Learning check: {task.title}</b><button className="btn btn-secondary" type="button" onClick={() => props.onGenerateAssessment(task.id)} disabled={props.assessmentBusy}>{props.assessmentBusy ? "Creating…" : "Create check"}</button></div>
+                                {props.assessments.filter(assessment => assessment.taskId === task.id).map(assessment => (
+                                  <article className="aura-card task-assessment" key={assessment.id}>
+                                    <h4>{assessment.title}</h4><p>{assessment.instructions}</p>
+                                    <form onSubmit={event => props.onSubmitQuiz(event, assessment.id, assessment.questions.length)}>
+                                      {assessment.questions.map((question, questionIndex) => <fieldset className="quiz-question" key={`${assessment.id}-${questionIndex}`}><legend>{questionIndex + 1}. {question.prompt}</legend>{question.options.map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={`task-${assessment.id}-q-${questionIndex}`} checked={(props.quizAnswers[assessment.id] || [])[questionIndex] === optionIndex} onChange={() => props.setQuizAnswers({ ...props.quizAnswers, [assessment.id]: Array.from({ length: assessment.questions.length }, (_, index) => index === questionIndex ? optionIndex : (props.quizAnswers[assessment.id] || [])[index] ?? -1) })} /> {option}</label>)}</fieldset>)}
+                                      <button className="btn btn-primary" type="submit" disabled={props.assessmentSubmitting}>Submit learning check</button>
+                                    </form>
+                                    {assessment.attempts.length > 0 && <p className="aura-muted">Latest attempt: {assessment.attempts[0].scorePercent}% · a learning signal, not proof of mastery.</p>}
+                                  </article>
+                                ))}
+                              </div>
+                            </details>
                             {task.progress?.status !== "completed" && task.progress?.status !== "missed" && task.dueAt && localDay(new Date(task.dueAt)) <= today && (
                               <button className="btn btn-ghost task-action" onClick={() => props.onTaskState(task, "missed")} disabled={props.savingTask === task.id}>Mark missed</button>
                             )}
@@ -2297,7 +2431,7 @@ function WorkspaceScreen(props: {
                     <span className="date-pill">{resources.length} SAVED</span>
                     <button
                       className="btn btn-primary"
-                      onClick={props.onSearchResources}
+                      onClick={() => props.onSearchResources()}
                       disabled={props.resourceStatusLoading || !props.resourceSearchAvailable || props.resourceSearchBusy}
                     >
                       {props.resourceSearchBusy ? "Searching…" : props.resourceSearchError ? "Retry search" : "Find resources"}
@@ -2425,7 +2559,7 @@ function WorkspaceScreen(props: {
                     <p>
                       Search live providers for resources linked to this goal: books, courses, papers, articles, videos, datasets, projects, exercises and community Q&A.
                     </p>
-                    <button className="btn btn-secondary" onClick={props.onSearchResources} disabled={props.resourceStatusLoading || !props.resourceSearchAvailable || props.resourceSearchBusy}>{props.resourceSearchBusy ? "Searching…" : "Find goal resources"}</button>
+                    <button className="btn btn-secondary" onClick={() => props.onSearchResources()} disabled={props.resourceStatusLoading || !props.resourceSearchAvailable || props.resourceSearchBusy}>{props.resourceSearchBusy ? "Searching…" : "Find goal resources"}</button>
                   </div>
                 )}
               </section>
@@ -2439,7 +2573,7 @@ function WorkspaceScreen(props: {
                   </div>
                   <button
                     className="btn btn-primary"
-                    onClick={props.onGenerateAssessment}
+                    onClick={() => props.onGenerateAssessment()}
                     disabled={props.assessmentBusy}
                   >
                     {props.assessmentBusy ? "Preparing…" : "＋ Create a quiz"}

@@ -24,8 +24,11 @@ const topicTokens = (value: string, max = 7) => {
   return [...new Set(tokens.filter(token => !STOP_WORDS.has(token) && !/^\d+$/.test(token)))].slice(0, max);
 };
 const topicQuery = (query: string, context: ResourceSearchContext) => {
-  const parts = [context.userQuery, context.taskTitle, context.requiredSkill, context.goalTitle, query].filter(Boolean);
-  const terms = topicTokens(parts.join(" "), 8);
+  const parts = context.taskTitle || context.taskDescription
+    ? [context.userQuery, context.taskTitle, context.requiredSkill, context.taskDescription, context.completionCriteria]
+    : [context.userQuery, context.goalTitle, context.requiredSkill, query];
+  const focusedParts = parts.filter(Boolean);
+  const terms = topicTokens(focusedParts.join(" "), 8);
   return terms.join(" ");
 };
 const label = (provider: string, detail: string) => `Source: ${provider} · ${cleanText(detail, 1_050)}`;

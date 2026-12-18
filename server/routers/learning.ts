@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { invokeLLM } from "../_core/llm";
@@ -31,11 +31,14 @@ export const learningRouter = router({
         if (!ownedTask) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
         task = ownedTask;
       }
-      const query = [input.query, goal.title, goal.category, goal.skillLevel, goal.description, goal.successCriteria, task?.title, task?.requiredSkill].filter(Boolean).join(" ").slice(0, 600);
+      const query = (task
+        ? [input.query, task.title, task.requiredSkill, task.description, task.completionCriteria]
+        : [input.query, goal.title, goal.category, goal.skillLevel, goal.description, goal.successCriteria]
+      ).filter(Boolean).join(" ").slice(0, 600);
       let search: Awaited<ReturnType<typeof searchLearningResources>>;
       try {
         search = await searchLearningResources(query, {
-          userQuery: input.query || goal.title,
+          userQuery: input.query || (task ? "" : goal.title),
           goalTitle: goal.title,
           goalDescription: goal.description,
           goalCategory: goal.category,
@@ -54,7 +57,7 @@ export const learningRouter = router({
         console.warn("[AURA-X] Resource search failed:", message.slice(0, 220));
         throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message });
       }
-      const existing = await db.select({ url: learningResources.url }).from(learningResources).where(eq(learningResources.goalId, goal.id));
+      const existing = await db.select({ url: learningResources.url }).from(learningResources).where(input.taskId === undefined ? eq(learningResources.goalId, goal.id) : and(eq(learningResources.goalId, goal.id), eq(learningResources.taskId, input.taskId)));
       const knownUrls = new Set(existing.map(resource => resource.url).filter((url): url is string => Boolean(url)));
       const freshResults = search.results.filter(resource => {
         let validHttps = false;
@@ -63,45 +66,71 @@ export const learningRouter = router({
         knownUrls.add(resource.url);
         return true;
       });
-      if (freshResults.length) {
+      if (freshResults.length && input.taskId === undefined) {
         await db.transaction(async tx => {
           for (const resource of freshResults) {
-            await tx.insert(learningResources).values({ goalId: goal.id, taskId: input.taskId ?? null, title: resource.title.slice(0, 180), type: resource.type as typeof learningResources.$inferInsert["type"], url: resource.url.slice(0, 2048), description: resource.description.slice(0, 5000), urlVerified: false });
+            await tx.insert(learningResources).values({ goalId: goal.id, taskId: null, title: resource.title.slice(0, 180), type: resource.type as typeof learningResources.$inferInsert["type"], url: resource.url.slice(0, 2048), description: resource.description.slice(0, 5000), urlVerified: false, relevanceStatus: "needs_review", relevanceReason: "Provider result; verify this source before relying on it." });
           }
           await tx.insert(activityLogs).values({ userId: ctx.user.id, goalId: goal.id, eventType: "web_resources_searched", summary: `Saved ${freshResults.length} live web-search resources`, details: { provider: search.provider, providers: search.providers, unavailableProviders: search.unavailableProviders, resultCount: freshResults.length } });
         });
       }
-      return { provider: search.provider, providers: search.providers, unavailableProviders: search.unavailableProviders, partial: search.partial, found: search.results.length, saved: freshResults.length };
+      return { provider: search.provider, providers: search.providers, unavailableProviders: search.unavailableProviders, partial: search.partial, found: search.results.length, saved: input.taskId === undefined ? freshResults.length : 0, candidates: input.taskId === undefined ? [] : freshResults.map(resource => ({ title: resource.title, type: resource.type, url: resource.url, description: resource.description, provider: resource.provider })) };
     }),
-  }),
-  assessments: router({
-    list: protectedProcedure.input(z.object({ goalId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    saveCandidate: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), taskId: z.number().int().positive(), title: z.string().trim().min(1).max(180), type: z.enum(["documentation", "tutorial", "article", "book", "course", "paper", "video", "dataset", "practice", "project", "other"]), url: z.string().url().max(2048), description: z.string().max(5000) })).mutation(async ({ ctx, input }) => {
+      let parsedUrl: URL;
+      try { parsedUrl = new URL(input.url); } catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The resource URL is invalid." }); }
+      if (parsedUrl.protocol !== "https:") throw new TRPCError({ code: "BAD_REQUEST", message: "Only HTTPS resource links can be saved." });
       const db = await database();
       const [goal] = await db.select({ id: goals.id }).from(goals).where(and(eq(goals.id, input.goalId), eq(goals.userId, ctx.user.id))).limit(1);
       if (!goal) throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found." });
-      const records = await db.select().from(assessments).where(eq(assessments.goalId, goal.id)).orderBy(desc(assessments.createdAt));
+      const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.goalId, goal.id))).limit(1);
+      if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
+      const [existing] = await db.select({ id: learningResources.id }).from(learningResources).where(and(eq(learningResources.goalId, goal.id), eq(learningResources.taskId, task.id), eq(learningResources.url, parsedUrl.href))).limit(1);
+      if (existing) return { id: existing.id, saved: false };
+      const [saved] = await db.insert(learningResources).values({ goalId: goal.id, taskId: task.id, title: input.title, type: input.type, url: parsedUrl.href, description: input.description, urlVerified: false, relevanceStatus: "needs_review", relevanceReason: "Provider result; user chose to save it. Verify the source before relying on it." }).$returningId();
+      if (!saved?.id) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The selected resource could not be saved." });
+      await db.insert(activityLogs).values({ userId: ctx.user.id, goalId: goal.id, eventType: "task_resource_saved", summary: "Saved a selected task resource", details: { taskId: task.id, resourceId: saved.id, providerResult: true } });
+      return { id: saved.id, saved: true };
+    }),
+  }),
+  assessments: router({
+    list: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), taskId: z.number().int().positive().optional() })).query(async ({ ctx, input }) => {
+      const db = await database();
+      const [goal] = await db.select({ id: goals.id }).from(goals).where(and(eq(goals.id, input.goalId), eq(goals.userId, ctx.user.id))).limit(1);
+      if (!goal) throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found." });
+      if (input.taskId !== undefined) {
+        const [ownedTask] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.goalId, goal.id))).limit(1);
+        if (!ownedTask) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
+      }
+      const records = await db.select().from(assessments).where(input.taskId === undefined ? eq(assessments.goalId, goal.id) : and(eq(assessments.goalId, goal.id), eq(assessments.taskId, input.taskId))).orderBy(desc(assessments.createdAt));
       if (!records.length) return [];
       const attempts = await db.select().from(assessmentAttempts).where(and(eq(assessmentAttempts.userId, ctx.user.id), inArray(assessmentAttempts.assessmentId, records.map(record => record.id)))).orderBy(desc(assessmentAttempts.submittedAt));
       return records.map(record => ({
-        id: record.id, goalId: record.goalId, milestoneId: record.milestoneId, title: record.title, instructions: record.instructions, createdAt: record.createdAt,
+        id: record.id, goalId: record.goalId, milestoneId: record.milestoneId, taskId: record.taskId, title: record.title, instructions: record.instructions, createdAt: record.createdAt,
         questions: record.questions.map(question => ({ prompt: question.prompt, options: question.options })),
         attempts: attempts.filter(attempt => attempt.assessmentId === record.id).map(attempt => ({ id: attempt.id, scorePercent: attempt.scorePercent, feedback: attempt.feedback, submittedAt: attempt.submittedAt })),
       }));
     }),
-    generate: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), milestoneId: z.number().int().positive().optional(), questionCount: z.number().int().min(3).max(5).default(4) })).mutation(async ({ ctx, input }) => {
+    generate: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), milestoneId: z.number().int().positive().optional(), taskId: z.number().int().positive().optional(), questionCount: z.number().int().min(3).max(5).default(4) })).mutation(async ({ ctx, input }) => {
       enforceRateLimit(`assessment:${ctx.user.id}`, 10, 60 * 60 * 1000);
       const db = await database();
       const [goal] = await db.select().from(goals).where(and(eq(goals.id, input.goalId), eq(goals.userId, ctx.user.id))).limit(1);
       if (!goal) throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found." });
       const taskRows = await db.select({ title: tasks.title, description: tasks.description, requiredSkill: tasks.requiredSkill }).from(tasks).where(eq(tasks.goalId, goal.id)).limit(40);
+      let selectedTask: { title: string; description: string; requiredSkill: string | null; completionCriteria: string } | undefined;
+      if (input.taskId !== undefined) {
+        const [ownedTask] = await db.select({ title: tasks.title, description: tasks.description, requiredSkill: tasks.requiredSkill, completionCriteria: tasks.completionCriteria }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.goalId, goal.id))).limit(1);
+        if (!ownedTask) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
+        selectedTask = ownedTask;
+      }
       let milestoneTitle = "";
       if (input.milestoneId) {
         const [milestone] = await db.select({ title: milestones.title, description: milestones.description }).from(milestones).innerJoin(roadmaps, eq(milestones.roadmapId, roadmaps.id)).where(and(eq(milestones.id, input.milestoneId), eq(roadmaps.goalId, goal.id))).limit(1);
         if (!milestone) throw new TRPCError({ code: "NOT_FOUND", message: "Milestone not found." });
         milestoneTitle = `${milestone.title}: ${milestone.description}`;
       }
-      const quiz = await generateQuiz({ title: goal.title, description: goal.description, skillLevel: goal.skillLevel }, JSON.stringify({ milestoneTitle, tasks: taskRows.slice(0, 30), questionCount: input.questionCount }));
-      const [saved] = await db.insert(assessments).values({ goalId: goal.id, milestoneId: input.milestoneId ?? null, title: quiz.title, instructions: quiz.instructions, questions: quiz.questions }).$returningId();
+      const quiz = await generateQuiz({ title: goal.title, description: goal.description, skillLevel: goal.skillLevel }, JSON.stringify(selectedTask ? { exactTask: selectedTask, questionCount: input.questionCount } : { milestoneTitle, tasks: taskRows.slice(0, 30), questionCount: input.questionCount }));
+      const [saved] = await db.insert(assessments).values({ goalId: goal.id, milestoneId: input.milestoneId ?? null, taskId: input.taskId ?? null, title: quiz.title, instructions: quiz.instructions, questions: quiz.questions }).$returningId();
       if (!saved?.id) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The assessment could not be saved." });
       await db.insert(activityLogs).values({ userId: ctx.user.id, goalId: goal.id, eventType: "assessment_created", summary: "Created an AI learning check" });
       return { id: saved.id };
@@ -121,37 +150,44 @@ export const learningRouter = router({
     }),
   }),
   coach: router({
-    history: protectedProcedure.input(z.object({ goalId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    history: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), taskId: z.number().int().positive().optional() })).query(async ({ ctx, input }) => {
       const db = await database();
       const [goal] = await db.select({ id: goals.id }).from(goals).where(and(eq(goals.id, input.goalId), eq(goals.userId, ctx.user.id))).limit(1);
       if (!goal) throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found." });
-      return db.select({ id: coachMessages.id, role: coachMessages.role, content: coachMessages.content, createdAt: coachMessages.createdAt }).from(coachMessages).where(and(eq(coachMessages.goalId, goal.id), eq(coachMessages.userId, ctx.user.id))).orderBy(coachMessages.createdAt).limit(40);
+      if (input.taskId !== undefined) {
+        const [task] = await db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.goalId, goal.id))).limit(1);
+        if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
+      }
+      return db.select({ id: coachMessages.id, role: coachMessages.role, content: coachMessages.content, createdAt: coachMessages.createdAt }).from(coachMessages).where(and(eq(coachMessages.goalId, goal.id), eq(coachMessages.userId, ctx.user.id), input.taskId === undefined ? isNull(coachMessages.taskId) : eq(coachMessages.taskId, input.taskId))).orderBy(coachMessages.createdAt).limit(40);
     }),
-    send: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), message: z.string().trim().min(1).max(2000) })).mutation(async ({ ctx, input }) => {
+    send: protectedProcedure.input(z.object({ goalId: z.number().int().positive(), taskId: z.number().int().positive().optional(), message: z.string().trim().min(1).max(2000) })).mutation(async ({ ctx, input }) => {
       enforceRateLimit(`coach:${ctx.user.id}`, 30, 60 * 60 * 1000);
       const db = await database();
       const [goal] = await db.select().from(goals).where(and(eq(goals.id, input.goalId), eq(goals.userId, ctx.user.id))).limit(1);
       if (!goal) throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found." });
+      const [selectedTask] = input.taskId === undefined ? [undefined] : await db.select({ id: tasks.id, title: tasks.title, description: tasks.description, completionCriteria: tasks.completionCriteria, estimatedMinutes: tasks.estimatedMinutes }).from(tasks).where(and(eq(tasks.id, input.taskId), eq(tasks.goalId, goal.id))).limit(1);
+      if (input.taskId !== undefined && !selectedTask) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found." });
       const [taskRows, recentMessages] = await Promise.all([
         db.select({ id: tasks.id, title: tasks.title, estimatedMinutes: tasks.estimatedMinutes }).from(tasks).where(eq(tasks.goalId, goal.id)).limit(30),
-        db.select({ role: coachMessages.role, content: coachMessages.content }).from(coachMessages).where(and(eq(coachMessages.goalId, goal.id), eq(coachMessages.userId, ctx.user.id))).orderBy(desc(coachMessages.createdAt)).limit(10),
+        db.select({ role: coachMessages.role, content: coachMessages.content }).from(coachMessages).where(and(eq(coachMessages.goalId, goal.id), eq(coachMessages.userId, ctx.user.id), input.taskId === undefined ? isNull(coachMessages.taskId) : eq(coachMessages.taskId, input.taskId))).orderBy(desc(coachMessages.createdAt)).limit(10),
       ]);
-      const progress = taskRows.length ? await db.select().from(taskProgress).where(and(eq(taskProgress.userId, ctx.user.id), inArray(taskProgress.taskId, taskRows.map(task => task.id)))) : [];
+      const progress = selectedTask ? await db.select().from(taskProgress).where(and(eq(taskProgress.userId, ctx.user.id), eq(taskProgress.taskId, selectedTask.id))).limit(1) : taskRows.length ? await db.select().from(taskProgress).where(and(eq(taskProgress.userId, ctx.user.id), inArray(taskProgress.taskId, taskRows.map(task => task.id)))) : [];
+      const taskCheckAttempts = selectedTask ? await db.select({ title: assessments.title, scorePercent: assessmentAttempts.scorePercent, feedback: assessmentAttempts.feedback, submittedAt: assessmentAttempts.submittedAt }).from(assessmentAttempts).innerJoin(assessments, eq(assessmentAttempts.assessmentId, assessments.id)).where(and(eq(assessments.goalId, goal.id), eq(assessments.taskId, selectedTask.id), eq(assessmentAttempts.userId, ctx.user.id))).orderBy(desc(assessmentAttempts.submittedAt)).limit(5) : [];
       const userMessage = input.message.trim();
-      await db.insert(coachMessages).values({ goalId: goal.id, userId: ctx.user.id, role: "user", content: userMessage });
+      await db.insert(coachMessages).values({ goalId: goal.id, taskId: input.taskId ?? null, userId: ctx.user.id, role: "user", content: userMessage });
       try {
         const response = await invokeLLM({
           model: "gpt-6-luna", reasoning: { effort: "low" },
           messages: [
-            { role: "system", content: "You are the AURA-X goal coach. Mirror the user's latest message: answer in natural English, Hindi in Devanagari, or Hinglish in the user's script/style. Give concise, kind, practical advice tied to the user's stated goal and saved activity. Never shame, claim mastery, claim real-world verification, or silently edit their roadmap. Explain uncertainty, and suggest a user-confirmed adjustment when justified." },
+            { role: "system", content: `You are Auri, the AURA-X goal coach. Answer naturally in the user's language (English, Hindi or Hinglish), in the format they request. Be concise, kind, practical and honest. ${selectedTask ? "This conversation is strictly scoped to the selected task. Do not mix evidence or chat from other tasks." : "This is the goal-level conversation; task-specific chats are kept separate."} Never shame, claim mastery, claim real-world verification, or silently edit a roadmap. Quiz results are learning signals only, not proof of mastery.` },
             ...recentMessages.reverse().map(message => ({ role: message.role, content: message.content })),
-            { role: "user", content: JSON.stringify({ goal: { title: goal.title, description: goal.description, durationDays: goal.durationDays, minutesPerDay: goal.minutesPerDay }, taskCounts: { total: taskRows.length, completed: progress.filter(row => row.status === "completed").length }, question: userMessage }) },
+            { role: "user", content: JSON.stringify({ goal: { title: goal.title, description: goal.description, durationDays: goal.durationDays, minutesPerDay: goal.minutesPerDay }, selectedTask: selectedTask ? { ...selectedTask, status: progress[0]?.status ?? "todo", reflection: progress[0]?.notes ?? "", evidence: progress[0]?.evidence ?? "", actualMinutes: progress[0]?.actualMinutes ?? null, learningCheckHistory: taskCheckAttempts } : undefined, taskCounts: selectedTask ? undefined : { total: taskRows.length, completed: progress.filter(row => row.status === "completed").length }, question: userMessage }) },
           ],
         });
         const raw = response.choices?.[0]?.message?.content;
         const reply = typeof raw === "string" ? raw.trim() : Array.isArray(raw) ? raw.map(part => part.type === "text" ? part.text : "").join("\n").trim() : "";
         if (!reply) throw new Error("The AI service returned no answer.");
-        await db.insert(coachMessages).values({ goalId: goal.id, userId: ctx.user.id, role: "assistant", content: reply.slice(0, 6000) });
+        await db.insert(coachMessages).values({ goalId: goal.id, taskId: input.taskId ?? null, userId: ctx.user.id, role: "assistant", content: reply.slice(0, 6000) });
         return { reply };
       } catch (error) {
         console.error("[AURA-X] Coach response failed:", error instanceof Error ? error.message.slice(0, 400) : "unknown error");

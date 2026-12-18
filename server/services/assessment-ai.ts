@@ -31,7 +31,7 @@ export async function generateQuiz(goal: { title: string; description: string; s
       reasoning: { effort: "low" },
       outputSchema: { name: "aura_assessment", strict: true, schema: schema as Record<string, unknown> },
       messages: [
-        { role: "system", content: "Create a fair short learning quiz based only on the provided goal and roadmap topics. Return 3–5 clear multiple-choice questions with exactly four plausible options, one defensible correct answer and a brief explanation. Do not claim that this quiz proves real-world mastery." },
+        { role: "system", content: "Create a fair short learning quiz based only on the supplied content. If exactTask is present, every question, option and explanation must test only that task's title, description, required skill or completion criteria; do not broaden to other roadmap tasks or general goal knowledge. Return 3–5 clear multiple-choice questions with exactly four plausible options, one defensible correct answer and a brief explanation. Do not claim that this quiz proves real-world mastery." },
         { role: "user", content: JSON.stringify({ goal, roadmapTopics: content }) },
       ],
     });

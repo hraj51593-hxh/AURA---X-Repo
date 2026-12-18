@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink } from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
+import { UNAUTHED_ERR_MSG } from "@shared/const";
+import { createApiFetch } from "@/lib/apiFetch";
 import App from "./App";
 import "./index.css";
 import "./aura.css";
@@ -10,9 +12,11 @@ import "./aura-overrides.css";
 import "./aura-design-upgrade.css";
 
 const queryClient = new QueryClient();
+const apiFetch = createApiFetch();
 
 queryClient.getQueryCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
+    if (event.query.state.error instanceof Error && event.query.state.error.message.includes(UNAUTHED_ERR_MSG)) return;
     console.error("[API Query Error]", event.query.state.error);
   }
 });
@@ -28,12 +32,7 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: "/api/trpc",
       transformer: superjson,
-      fetch(input, init) {
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-        });
-      },
+      fetch: apiFetch,
     }),
   ],
 });

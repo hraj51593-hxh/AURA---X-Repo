@@ -38,3 +38,9 @@ Build a new, published AURA-X Personal Goal OS website using the supplied source
 - **Typography:** keep the established AURA-X type system and readable Hindi/English sizing.
 - **Brand voice:** supportive, practical and nonjudgmental; Auri explains real next steps and never claims a tool action succeeded before confirmation.
 - **Brand essence:** a practical personal goal coach that turns ambitions into accountable next actions; warm, steady, dependable.
+
+## Focused enhancement scope: weekly roadmap detail and task learning
+- Explain every roadmap week point by point, including the final partial week, grounded in the weekly objective, milestone and scheduled tasks; keep older saved roadmaps readable.
+- In Daily Tasks, each task card owns its expandable Resources, Learning check and Ask Auri controls. Search and saved resources, assessments/attempts and follow-up history remain scoped to that exact task and authenticated owner.
+- Use exact goal/task context and strict screening for provider resources; validate HTTPS links and deduplicate. If reliable topical relevance cannot be established, report an honest empty, partial or provider-error state rather than mixing goal-wide results into a task or guaranteeing a 100% match.
+- Generate checks from the selected task's title, description and completion criteria. Let Auri summarize that task's saved completion, reflection/evidence and check history; quiz scores remain learning signals, not proof of mastery. Do not change unrelated features.

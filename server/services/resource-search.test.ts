@@ -182,4 +182,36 @@ describe("AURA-X live resource search", () => {
     expect(result.results.some(item => item.title === "Python debugging handbook")).toBe(true);
     expect(result.results.some(item => item.title === "React debugging handbook")).toBe(false);
   });
+
+  it("keeps task resources anchored to the task and rejects generic word-overlap career papers", async () => {
+    vi.stubEnv("BRAVE_SEARCH_API_KEY", "");
+    vi.stubEnv("MANUS_API_URL", "");
+    vi.stubEnv("MANUS_API_KEY", "");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.includes("openlibrary.org/search.json")) return jsonResponse({ docs: [
+        { key: "/works/OL12345W", title: "Python Script Basics", author_name: ["A. Teacher"] },
+        { key: "/works/OL67890W", title: "So You Want to Run Your Own Business", author_name: ["B. Author"] },
+        { key: "/works/OL11111W", title: "Learning LLMs with RAG", author_name: ["C. Researcher"] },
+      ] });
+      if (url.includes("api.crossref.org/works")) return jsonResponse({ message: { items: [
+        { DOI: "10.1234/career.1", title: ["Want a Job? Get Some Experience"], type: "journal-article" },
+        { DOI: "10.1234/python.1", title: ["Writing and Running Your First Python Script"], type: "journal-article" },
+      ] } });
+      if (url.startsWith("https://en.wikipedia.org/w/api.php")) return jsonResponse({ query: { search: [] } });
+      const extra = emptyAdditionalProviderResponse(url);
+      if (extra) return extra;
+      throw new Error(`Unexpected provider URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { searchLearningResources } = await loadSearch();
+    const result = await searchLearningResources("Run your first Python script", {
+      userQuery: "", goalTitle: "I want to learn LLM and RAG in 30 days", goalDescription: "Build knowledge of LLMs and retrieval augmented generation", goalCategory: "AI",
+      taskTitle: "Run your first Python script", taskDescription: "Install Python and execute a simple script from a terminal", requiredSkill: "Python basics", completionCriteria: "The script runs and prints its output",
+    });
+    expect(result.results.length).toBeGreaterThan(0);
+    expect(result.results.every(item => /python|script/i.test(`${item.title} ${item.description}`))).toBe(true);
+    expect(result.results.some(item => /business|career|job|experience|RAG/i.test(item.title))).toBe(false);
+  });
 });

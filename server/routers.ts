@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { goalInputSchema } from "@shared/aura-schemas";
 import { addDateOnlyDays, dateOnlyFromTimestamp } from "@shared/goal-dates";
+import { weeklyProgressInTimeZone } from "@shared/weekly-progress";
 import { activityLogs, goals, learningResources, milestones, planAdjustments, roadmaps, sessions, taskProgress, tasks, users } from "../drizzle/schema";
 import { getDb } from "./db";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
@@ -237,7 +238,9 @@ export const appRouter = router({
   tasks: taskRouter,
   resources: resourceRouter,
   auriVoice: auriVoiceRouter,
-  analytics: protectedProcedure.query(async ({ ctx }) => {
+  analytics: protectedProcedure
+    .input(z.object({ timeZone: z.string().trim().min(1).max(64).optional() }).optional())
+    .query(async ({ ctx, input }) => {
     const db = await getDatabase();
     const owned = await db.select({ id: goals.id, status: goals.status }).from(goals).where(eq(goals.userId, ctx.user.id));
     if (!owned.length) return { activeGoals: 0, totalGoals: 0, completedTasks: 0, totalTasks: 0, progressPercent: 0, weeklyProgress: [], upcomingTasks: [], recentActivity: [] };
@@ -252,15 +255,14 @@ export const appRouter = router({
     const progress = allProgress.filter(item => activeTaskIds.has(item.taskId));
     const completed = progress.filter(item => item.status === "completed");
     const completedTasks = completed.length;
-    const weeklyProgress = Array.from({ length: 7 }, (_, index) => {
-      const day = new Date();
-      day.setDate(day.getDate() - (6 - index));
-      const key = day.toISOString().slice(0, 10);
-      return { date: key, completed: completed.filter(item => item.completedAt?.toISOString().slice(0, 10) === key).length };
-    });
+    const weeklyProgress = weeklyProgressInTimeZone(
+      completed,
+      new Date(),
+      input?.timeZone ?? "UTC"
+    );
     const completedIds = new Set(completed.map(item => item.taskId));
     return { activeGoals: owned.filter(goal => goal.status === "active").length, totalGoals: owned.length, completedTasks, totalTasks: allTasks.length, progressPercent: allTasks.length ? Math.round(completedTasks / allTasks.length * 100) : 0, weeklyProgress, upcomingTasks: upcomingTasks.filter(task => !completedIds.has(task.id)), recentActivity };
-  }),
+    }),
 });
 
 export type AppRouter = typeof appRouter;

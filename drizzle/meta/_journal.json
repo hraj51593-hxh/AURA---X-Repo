@@ -43,6 +43,27 @@
       "when": 1793674622998,
       "tag": "0005_goal_start_date",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1793938636896,
+      "tag": "0006_resource_relevance",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1794024670710,
+      "tag": "0007_task_assessments",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1796283954283,
+      "tag": "0008_task_scoped_auri_chats",
+      "breakpoints": true
     }
   ]
 }

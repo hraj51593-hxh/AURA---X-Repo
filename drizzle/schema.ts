@@ -160,11 +160,13 @@ export const learningResources = mysqlTable(
     url: varchar("url", { length: 2048 }),
     description: text("description").notNull(),
     urlVerified: boolean("urlVerified").default(false).notNull(),
+    relevanceStatus: mysqlEnum("relevanceStatus", ["needs_review", "topic_matched"]).default("needs_review").notNull(),
+    relevanceReason: varchar("relevanceReason", { length: 320 }),
     reviewedAt: timestamp("reviewedAt"),
     bookmarkedAt: timestamp("bookmarkedAt"),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  table => ({ goalIndex: index("aura_resources_goal_idx").on(table.goalId), taskIndex: index("aura_resources_task_idx").on(table.taskId) }),
+  table => ({ goalIndex: index("aura_resources_goal_idx").on(table.goalId), taskIndex: index("aura_resources_task_idx").on(table.taskId), relevanceIndex: index("aura_resources_relevance_idx").on(table.goalId, table.relevanceStatus) }),
 );
 
 export type AssessmentQuestion = {
@@ -180,12 +182,13 @@ export const assessments = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     goalId: int("goalId").notNull().references(() => goals.id, { onDelete: "cascade" }),
     milestoneId: int("milestoneId").references(() => milestones.id, { onDelete: "set null" }),
+    taskId: int("taskId"),
     title: varchar("title", { length: 180 }).notNull(),
     instructions: text("instructions").notNull(),
     questions: json("questions").$type<AssessmentQuestion[]>().notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  table => ({ goalIndex: index("aura_assessments_goal_idx").on(table.goalId) }),
+  table => ({ goalIndex: index("aura_assessments_goal_idx").on(table.goalId), taskUnique: uniqueIndex("aura_assessments_task_uq").on(table.taskId) }),
 );
 
 export const assessmentAttempts = mysqlTable(
@@ -207,12 +210,13 @@ export const coachMessages = mysqlTable(
   {
     id: int("id").autoincrement().primaryKey(),
     goalId: int("goalId").notNull().references(() => goals.id, { onDelete: "cascade" }),
+    taskId: int("taskId").references(() => tasks.id, { onDelete: "cascade" }),
     userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
     role: mysqlEnum("role", ["user", "assistant"]).notNull(),
     content: text("content").notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  table => ({ goalIndex: index("aura_coach_goal_idx").on(table.goalId, table.createdAt) }),
+  table => ({ goalIndex: index("aura_coach_goal_idx").on(table.goalId, table.createdAt), taskIndex: index("aura_coach_task_idx").on(table.userId, table.goalId, table.taskId, table.createdAt) }),
 );
 
 export const planAdjustments = mysqlTable(

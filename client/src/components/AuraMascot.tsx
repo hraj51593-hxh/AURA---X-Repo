@@ -122,17 +122,18 @@ export default function AuraMascot() {
   const messageListRef = useRef<HTMLDivElement>(null);
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery(undefined, { enabled: chatOpen, retry: 1 });
+  const authenticatedSessionReady = Boolean(me.data) && !me.isFetching && !me.isError;
   const goalsQuery = trpc.goals.list.useQuery(undefined, {
-    enabled: chatOpen && !!me.data,
+    enabled: chatOpen && authenticatedSessionReady,
     retry: 1,
   });
   const goals = goalsQuery.data ?? [];
   const coachHistory = trpc.learning.coach.history.useQuery(
     { goalId: selectedGoalId ?? 1 },
-    { enabled: chatOpen && !!me.data && selectedGoalId !== null, retry: 1 }
+    { enabled: chatOpen && authenticatedSessionReady && selectedGoalId !== null, retry: 1 }
   );
   const agentChat = trpc.learning.agent.chat.useMutation();
-  const hostedVoiceStatus = trpc.auriVoice.status.useQuery(undefined, { enabled: chatOpen && !!me.data, retry: 0 });
+  const hostedVoiceStatus = trpc.auriVoice.status.useQuery(undefined, { enabled: chatOpen && authenticatedSessionReady, retry: 0 });
   const hostedSpeak = trpc.auriVoice.speak.useMutation();
   const transcribeVoice = trpc.auriVoice.transcribe.useMutation();
   const voiceInputReady = voice.recognitionAvailable || (voice.recordingFallbackAvailable && hostedVoiceStatus.data?.transcriptionAvailable === true);
@@ -580,6 +581,7 @@ export default function AuraMascot() {
       return;
     }
     setChatError("");
+    setChatInput(current => current.trim() === message ? "" : current);
     voice.stopListening();
     voice.stopSpeaking();
     const userCue = moodFromUserText(message);
@@ -611,7 +613,7 @@ export default function AuraMascot() {
         setVoicePaused(true);
       }
     } catch (error) {
-      setChatInput(message);
+      setChatInput(current => current.trim() ? current : message);
       setChatError(readableError(error));
       announceMascot("confused");
       await utils.learning.coach.history.invalidate({ goalId });
@@ -800,7 +802,7 @@ export default function AuraMascot() {
                   placeholder="Ask Auri about this goal…"
                   maxLength={2000}
                   rows={2}
-                  disabled={agentChat.isPending || coachHistory.isLoading}
+                  disabled={!authenticatedSessionReady || !selectedGoalId}
                 />
                 {chatError && <p className="aura-agent-error" role="alert">{chatError}</p>}
                 <button type="submit" className="aura-agent-send" disabled={!chatInput.trim() || agentChat.isPending || coachHistory.isLoading}>

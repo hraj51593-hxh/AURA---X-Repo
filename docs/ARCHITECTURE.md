@@ -27,6 +27,10 @@ The main product surface is `client/src/pages/Home.tsx`. It contains the authent
 
 The visual system is preserved in `client/src/aura.css`, `client/src/aura-overrides.css`, and `client/src/index.css`. The design uses warm ivory, charcoal, lavender accents, DM Sans/Manrope-style typography, and orbit/star brand motifs.
 
+## Dashboard reporting semantics
+
+The dashboard keeps planned effort separate from reported activity. Its time-reported value sums user-entered `actualMinutes` for tasks marked complete on the current browser-local day; it is not an automatic timer. The secondary plan estimate sums `estimatedMinutes` for unfinished tasks scheduled today on active goals. Weekly completion dates are bucketed using the IANA timezone supplied by the browser so the chart's date labels and completion timestamps use the same calendar day.
+
 ## Backend
 
 `server/_core/index.ts` creates the Express server, health route, platform configuration route, tRPC middleware, Vite development serving, and production static serving.

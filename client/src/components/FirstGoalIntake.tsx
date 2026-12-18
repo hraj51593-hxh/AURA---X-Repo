@@ -140,9 +140,9 @@ export default function FirstGoalIntake({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className="modal-backdrop first-goal-intake-backdrop" role="presentation">
       <section
-        className="modal aura-modal-content"
+        className="modal aura-modal-content first-goal-intake-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="first-goal-intake-title"
